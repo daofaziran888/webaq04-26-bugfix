@@ -26,6 +26,27 @@
       </article>
     </div>
 
+    <!-- 6b. 有效余量可改线核对（按区段/盘留位置，路径规划与余量台账共用） -->
+    <details open class="flow-section" data-testid="margin-availability">
+      <summary>有效余量 → 可改线长度核对（按盘留位置）</summary>
+      <table class="data-table">
+        <thead>
+          <tr><th>区段编号</th><th>盘留位置</th><th>登记长度(m)</th><th>已领(m)</th><th>可领用(m)</th><th>确认回执</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="(item, i) in data.marginAvailability" :key="`avail-${i}`">
+            <td>{{ item.segmentId }}</td>
+            <td>{{ item.coilLocation || '—' }}</td>
+            <td>{{ item.totalLength }}</td>
+            <td>{{ item.claimedLength }}</td>
+            <td class="available-cell">{{ item.availableLength }}</td>
+            <td>{{ item.receipt || '历史登记（无回执）' }}</td>
+          </tr>
+          <tr v-if="!data.marginAvailability.length"><td colspan="6" class="empty-state">暂无已确认的有效余量</td></tr>
+        </tbody>
+      </table>
+    </details>
+
     <!-- 1. 杆塔归属区段 -->
     <details open class="flow-section">
       <summary>杆塔 → 区段 归属关联</summary>
@@ -124,19 +145,20 @@
 
     <!-- 6. 余量-路径规划 -->
     <details class="flow-section">
-      <summary>余量记录 → 路径变更 规划建议</summary>
+      <summary>余量记录 → 路径变更 规划建议（全部登记）</summary>
       <table class="data-table">
         <thead>
-          <tr><th>区段编号</th><th>备缆长度(m)</th><th>支持变更</th><th>建议</th></tr>
+          <tr><th>区段编号</th><th>盘留位置</th><th>备缆长度(m)</th><th>支持变更</th><th>建议</th></tr>
         </thead>
         <tbody>
           <tr v-for="(item, i) in data.marginRouteAdvices" :key="i">
             <td>{{ item.segmentId }}</td>
+            <td>{{ item.marginRow['盘留位置'] ?? '—' }}</td>
             <td>{{ item.cableLength }}</td>
             <td>{{ item.canSupportReroute ? '是' : '否' }}</td>
             <td>{{ item.advice }}</td>
           </tr>
-          <tr v-if="!data.marginRouteAdvices.length"><td colspan="4" class="empty-state">暂无余量数据</td></tr>
+          <tr v-if="!data.marginRouteAdvices.length"><td colspan="5" class="empty-state">暂无余量数据</td></tr>
         </tbody>
       </table>
     </details>
@@ -259,8 +281,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { buildCrossModuleDashboard, type CrossModuleDashboard } from '@/domain/cross-module'
+import { subscribeStore } from '@/data/local-store'
 
 const data = ref<CrossModuleDashboard>(buildCrossModuleDashboard())
 
@@ -305,8 +328,14 @@ const anomalySummary = computed(() => [
   { label: '熔接损耗超标', count: data.value.spliceAttenuationLinks.filter((s) => s.accumulatedLoss > 0.5).length, detail: '接头累积熔接损耗超过0.5dB' },
 ])
 
+let unsubscribe: (() => void) | null = null
 onMounted(() => {
   data.value = buildCrossModuleDashboard()
+  // 其他标签页的余量确认/领用落盘后，跨模块面板自动同步。
+  unsubscribe = subscribeStore(() => refresh())
+})
+onUnmounted(() => {
+  unsubscribe?.()
 })
 </script>
 
@@ -362,5 +391,8 @@ onMounted(() => {
 }
 .error-text {
   color: #b42318;
+}
+.available-cell {
+  font-weight: 700;
 }
 </style>

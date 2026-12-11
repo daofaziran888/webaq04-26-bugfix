@@ -28,6 +28,30 @@
       </span>
     </p>
 
+    <div v-if="meta.key === 'margin'" class="margin-ledger" data-testid="margin-ledger">
+      <h3>有效余量台账（按盘留位置核对可改线长度）</h3>
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr><th>区段编号</th><th>盘留位置</th><th>登记长度(米)</th><th>已领(米)</th><th>可领用(米)</th><th>确认回执</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in marginAvailability" :key="item.marginId" :data-testid="`ledger-${item.marginId}`">
+              <td>{{ item.segmentId }}</td>
+              <td>{{ item.coilLocation }}</td>
+              <td>{{ item.totalLength }}</td>
+              <td>{{ item.claimed }}</td>
+              <td :data-testid="`ledger-available-${item.marginId}`">{{ item.available }}</td>
+              <td>{{ item.receipt || '历史登记（无回执）' }}</td>
+            </tr>
+            <tr v-if="!marginAvailability.length">
+              <td colspan="6" class="empty-state">暂无已确认的有效余量</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
     <form class="filter-bar" @submit.prevent="reload">
       <label v-for="field in filterFields" :key="field" class="filter-item">
         <span>{{ field }}</span>
@@ -94,7 +118,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 
 import {
   createEntry,
@@ -103,6 +127,8 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/local-service'
+import { subscribeStore } from '@/data/local-store'
+import { availableLength, claimedLength, isActiveMargin, parseCableLength } from '@/domain/margin'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
@@ -128,6 +154,21 @@ const statusSummary = computed(() =>
     status,
     count: rows.value.filter((row) => String(row.status) === status).length,
   })),
+)
+
+// 余量台账：仅汇总已确认且未撤回的有效盘留点，给出实际盘留位置与可领用量。
+const marginAvailability = computed(() =>
+  rows.value
+    .filter((row) => isActiveMargin(row))
+    .map((row) => ({
+      marginId: Number(row.id),
+      segmentId: String(row['区段编号'] ?? ''),
+      coilLocation: String(row['盘留位置'] ?? ''),
+      totalLength: parseCableLength(row['备缆长度']),
+      claimed: claimedLength(row),
+      available: availableLength(row),
+      receipt: String(row['确认回执'] ?? ''),
+    })),
 )
 
 function resetFilters() {
@@ -190,5 +231,27 @@ async function reload() {
   }
 }
 
-onMounted(reload)
+// 其他标签页（如并行登记的余量页）保存后，本页自动重读最新台账。
+let unsubscribe: (() => void) | null = null
+onMounted(() => {
+  void reload()
+  unsubscribe = subscribeStore(() => void reload())
+})
+onUnmounted(() => {
+  unsubscribe?.()
+})
 </script>
+
+<style scoped>
+.margin-ledger {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+}
+.margin-ledger h3 {
+  margin: 0 0 10px;
+  font-size: 15px;
+}
+</style>

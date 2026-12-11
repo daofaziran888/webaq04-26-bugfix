@@ -7,6 +7,12 @@
 
 import { listRows } from '@/data/local-store'
 import type { EntryRow } from '@/data/types'
+import {
+  availableLength,
+  claimedLength,
+  isActiveMargin,
+  parseCableLength,
+} from './margin'
 
 // ============================================================
 // 1. 光缆区段(segment) → 杆塔记录(pole)：杆塔归属区段
@@ -233,6 +239,50 @@ export function evaluateMarginForRouting(marginRows: EntryRow[]): MarginRouteAdv
 }
 
 // ============================================================
+// 6b. 有效余量按区段汇总（路径规划面板与余量台账核对可改线长度）
+// writer: margin, consumer: route
+// ============================================================
+
+export interface MarginAvailability {
+  marginRow: EntryRow
+  segmentId: string
+  coilLocation: string
+  totalLength: number
+  claimedLength: number
+  availableLength: number
+  receipt: string
+  active: boolean
+}
+
+/**
+ * 只统计已确认且未撤回（未被同盘留点更正顶替）的有效余量，
+ * 按盘留位置分别给出登记长度、已领长度与当前可领长度，并保留原确认回执。
+ */
+export function summarizeMarginAvailability(marginRows: EntryRow[]): MarginAvailability[] {
+  return marginRows
+    .filter((row) => isActiveMargin(row))
+    .map((row) => ({
+      marginRow: row,
+      segmentId: String(row['区段编号'] ?? ''),
+      coilLocation: String(row['盘留位置'] ?? ''),
+      totalLength: parseCableLength(row['备缆长度']),
+      claimedLength: claimedLength(row),
+      availableLength: availableLength(row),
+      receipt: String(row['确认回执'] ?? ''),
+      active: true,
+    }))
+}
+
+/** 按区段汇总各盘留点的可改线（可领用）长度合计。 */
+export function availableRerouteLengthBySegment(marginRows: EntryRow[]): Map<string, number> {
+  const result = new Map<string, number>()
+  for (const item of summarizeMarginAvailability(marginRows)) {
+    result.set(item.segmentId, (result.get(item.segmentId) ?? 0) + item.availableLength)
+  }
+  return result
+}
+
+// ============================================================
 // 7. 巡线安排(plan) → 巡线报告(report)：完成后产生报告
 // writer: plan, consumer: report
 // ============================================================
@@ -425,6 +475,7 @@ export interface CrossModuleDashboard {
   spliceAttenuationLinks: SpliceAttenuationLink[]
   routeImpacts: RouteImpact[]
   marginRouteAdvices: MarginRouteAdvice[]
+  marginAvailability: MarginAvailability[]
   planReportLinks: PlanReportLink[]
   reportTriggers: ReportTrigger[]
   colonyRouteSuggestions: ColonyRouteSuggestion[]
@@ -457,6 +508,7 @@ export function buildCrossModuleDashboard(): CrossModuleDashboard {
     spliceAttenuationLinks: aggregateSpliceLossBySegment(splices),
     routeImpacts: assessRouteImpact(routes, segments, poles),
     marginRouteAdvices: evaluateMarginForRouting(margins),
+    marginAvailability: summarizeMarginAvailability(margins),
     planReportLinks: syncPlanToReport(plans, reports),
     reportTriggers: analyzeReportTriggers(reports),
     colonyRouteSuggestions: suggestRouteFromColony(colonies),
